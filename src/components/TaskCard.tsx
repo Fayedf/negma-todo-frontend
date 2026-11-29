@@ -1,4 +1,4 @@
-import { CalendarDays, Pencil, Trash2 } from 'lucide-react';
+import { CalendarDays, Pencil, Tag, Trash2 } from 'lucide-react';
 import type { Task, TaskPriority } from '../types/task';
 import { formatTaskDate, isOverdue } from '../utils/date';
 
@@ -7,6 +7,7 @@ interface TaskCardProps {
   onToggle: (task: Task) => void;
   onEdit: (task: Task) => void;
   onDelete: (task: Task) => void;
+  categoryName?: string | null;
 }
 
 const priorityLabels: Record<TaskPriority, string> = {
@@ -15,7 +16,7 @@ const priorityLabels: Record<TaskPriority, string> = {
   LOW: 'هادئة',
 };
 
-export function TaskCard({ task, onToggle, onEdit, onDelete }: TaskCardProps) {
+export function TaskCard({ task, onToggle, onEdit, onDelete, categoryName }: TaskCardProps) {
   const overdue = isOverdue(task.dueDate, task.completed);
 
   return (
@@ -33,9 +34,17 @@ export function TaskCard({ task, onToggle, onEdit, onDelete }: TaskCardProps) {
       <div className="task-content">
         <div className="task-title-row">
           <h3>{task.title}</h3>
-          <span className={`priority-badge ${task.priority.toLowerCase()}`}>
-            <i /> {priorityLabels[task.priority]}
-          </span>
+          <div className="task-badges">
+            {categoryName && (
+              <span className="category-badge">
+                <Tag size={12} aria-hidden="true" />
+                {categoryName}
+              </span>
+            )}
+            <span className={`priority-badge ${task.priority.toLowerCase()}`}>
+              <i /> {priorityLabels[task.priority]}
+            </span>
+          </div>
         </div>
         {task.description && <p>{task.description}</p>}
         <div className="task-meta">

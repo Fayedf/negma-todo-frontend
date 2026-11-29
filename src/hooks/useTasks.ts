@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useAuth } from '../auth/useAuth';
 import { taskApi } from '../services/taskApi';
 import type { Task, TaskFilters, TaskInput } from '../types/task';
 
@@ -6,11 +7,17 @@ const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : 'حدث خطأ غير متوقع. حاول مرة أخرى.';
 
 export function useTasks(filters: TaskFilters) {
+  const { token } = useAuth();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const loadTasks = useCallback(async () => {
+    if (!token) {
+      setTasks([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -20,11 +27,16 @@ export function useTasks(filters: TaskFilters) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [token]);
 
   useEffect(() => {
+    if (!token) {
+      setTasks([]);
+      setLoading(false);
+      return;
+    }
     void loadTasks();
-  }, [loadTasks]);
+  }, [loadTasks, token]);
 
   const visibleTasks = useMemo(() => {
     const term = filters.search.trim().toLocaleLowerCase('ar');
@@ -33,6 +45,13 @@ export function useTasks(filters: TaskFilters) {
         if (filters.status === 'ACTIVE' && task.completed) return false;
         if (filters.status === 'COMPLETED' && !task.completed) return false;
         if (filters.priority !== 'ALL' && task.priority !== filters.priority) return false;
+        if (filters.category !== 'ALL') {
+          if (filters.category === 'UNCATEGORIZED') {
+            if (task.categoryId) return false;
+          } else if (task.categoryId !== filters.category) {
+            return false;
+          }
+        }
         if (term && !`${task.title} ${task.description}`.toLocaleLowerCase('ar').includes(term)) return false;
         return true;
       })

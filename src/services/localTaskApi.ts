@@ -20,6 +20,7 @@ const seedTasks = (): Task[] => {
       dueDate: toDate(0),
       createdAt: now,
       updatedAt: now,
+      categoryId: 'cat-2',
     },
     {
       id: 'demo-2',
@@ -30,6 +31,7 @@ const seedTasks = (): Task[] => {
       dueDate: toDate(2),
       createdAt: now,
       updatedAt: now,
+      categoryId: 'cat-2',
     },
     {
       id: 'demo-3',
@@ -40,6 +42,7 @@ const seedTasks = (): Task[] => {
       dueDate: toDate(5),
       createdAt: now,
       updatedAt: now,
+      categoryId: 'cat-1',
     },
     {
       id: 'demo-4',
@@ -50,6 +53,7 @@ const seedTasks = (): Task[] => {
       dueDate: null,
       createdAt: now,
       updatedAt: now,
+      categoryId: null,
     },
   ];
 };
@@ -91,6 +95,7 @@ export const localTaskApi: TaskApi = {
     const task: Task = {
       id: createId(),
       ...input,
+      categoryId: input.categoryId ?? null,
       completed: false,
       createdAt: now,
       updatedAt: now,
@@ -104,7 +109,12 @@ export const localTaskApi: TaskApi = {
     let updatedTask: Task | undefined;
     const tasks = readTasks().map((task) => {
       if (task.id !== id) return task;
-      updatedTask = { ...task, ...input, updatedAt: new Date().toISOString() };
+      updatedTask = {
+        ...task,
+        ...input,
+        categoryId: input.categoryId !== undefined ? input.categoryId : task.categoryId,
+        updatedAt: new Date().toISOString(),
+      };
       return updatedTask;
     });
     if (!updatedTask) throw new Error('المهمة غير موجودة.');

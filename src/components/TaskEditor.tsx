@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CalendarDays, X } from 'lucide-react';
-import { ApiError } from '../services/httpClient';
+import { ApiError, toArabicErrorMessage } from '../services/httpClient';
+import type { Category } from '../types/category';
 import type { Task, TaskInput, TaskPriority } from '../types/task';
+import { CategorySelect, getCategoryDisplayName } from './CategorySelect';
 
 interface TaskEditorProps {
   task: Task | null;
+  categories: Category[];
   open: boolean;
   onClose: () => void;
   onSubmit: (input: TaskInput) => Promise<void>;
+  onCreateCategory: (categoryName: string) => Promise<Category>;
 }
 
 const priorityOptions: { value: TaskPriority; label: string; helper: string }[] = [
@@ -16,15 +20,37 @@ const priorityOptions: { value: TaskPriority; label: string; helper: string }[] 
   { value: 'HIGH', label: 'عالية', helper: 'تحتاج تركيزًا' },
 ];
 
-export function TaskEditor({ task, open, onClose, onSubmit }: TaskEditorProps) {
+export function TaskEditor({
+  task,
+  categories,
+  open,
+  onClose,
+  onSubmit,
+  onCreateCategory,
+}: TaskEditorProps) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('MEDIUM');
   const [dueDate, setDueDate] = useState('');
+  const [categoryId, setCategoryId] = useState('');
+  const [newCategoryName, setNewCategoryName] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const dialogRef = useRef<HTMLElement>(null);
+  const submittingRef = useRef(false);
+  const categoryIdRef = useRef('');
+  const newCategoryNameRef = useRef('');
+
+  const updateCategoryId = (nextId: string) => {
+    categoryIdRef.current = nextId;
+    setCategoryId(nextId);
+  };
+
+  const updateNewCategoryName = (nextName: string) => {
+    newCategoryNameRef.current = nextName;
+    setNewCategoryName(nextName);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -32,6 +58,8 @@ export function TaskEditor({ task, open, onClose, onSubmit }: TaskEditorProps) {
     setDescription(task?.description || '');
     setPriority(task?.priority || 'MEDIUM');
     setDueDate(task?.dueDate || '');
+    updateCategoryId(task?.categoryId ?? task?.category?.id ?? '');
+    updateNewCategoryName('');
     setError('');
     setFieldErrors({});
   }, [open, task]);
@@ -73,6 +101,8 @@ export function TaskEditor({ task, open, onClose, onSubmit }: TaskEditorProps) {
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (saving || submittingRef.current) return;
+
     const cleanTitle = title.trim();
     if (!cleanTitle) {
       setError('اكتب عنوانًا واضحًا للمهمة.');
@@ -80,25 +110,91 @@ export function TaskEditor({ task, open, onClose, onSubmit }: TaskEditorProps) {
       return;
     }
 
+    const cleanCategoryId = categoryIdRef.current.trim();
+    const cleanNewCategoryName = newCategoryNameRef.current.trim();
+    const initialTaskCategoryId = (task?.categoryId ?? task?.category?.id ?? '').trim();
+
+    const selectedExistingCategory = cleanCategoryId
+      ? categories.find((cat) => cat.id === cleanCategoryId) ?? null
+      : null;
+
+    const hasInheritedTaskCategory =
+      !selectedExistingCategory &&
+      Boolean(cleanCategoryId) &&
+      Boolean(initialTaskCategoryId) &&
+      cleanCategoryId === initialTaskCategoryId;
+
+    if (!selectedExistingCategory && !hasInheritedTaskCategory && cleanNewCategoryName) {
+      const matchingExisting = categories.find(
+        (cat) =>
+          getCategoryDisplayName(cat).trim().toLowerCase() ===
+          cleanNewCategoryName.toLowerCase(),
+      );
+      if (!matchingExisting) {
+        if (cleanNewCategoryName.length < 3) {
+          setError('اسم التصنيف يجب أن يتكون من 3 أحرف على الأقل.');
+          return;
+        }
+        if (cleanNewCategoryName.length > 100) {
+          setError('اسم التصنيف يجب ألا يتجاوز 100 حرف.');
+          return;
+        }
+      }
+    }
+
+    submittingRef.current = true;
     setSaving(true);
     setError('');
     setFieldErrors({});
     try {
+      let resolvedCategoryId: string | null = null;
+
+      if (selectedExistingCategory) {
+        resolvedCategoryId = selectedExistingCategory.id;
+      } else if (hasInheritedTaskCategory) {
+        resolvedCategoryId = cleanCategoryId;
+      } else if (cleanNewCategoryName) {
+        const matchingExisting = categories.find(
+          (cat) =>
+            getCategoryDisplayName(cat).trim().toLowerCase() ===
+            cleanNewCategoryName.toLowerCase(),
+        );
+
+        if (matchingExisting) {
+          resolvedCategoryId = matchingExisting.id;
+          updateCategoryId(matchingExisting.id);
+          updateNewCategoryName('');
+        } else {
+          const createdCategory = await onCreateCategory(cleanNewCategoryName);
+          const createdId = createdCategory?.id?.trim();
+          if (!createdId) {
+            throw new Error('لم يُرجع الخادم معرّفًا صالحًا للتصنيف.');
+          }
+          // Immediately select and retain the real backend UUID so retrying
+          // after a task error does not create another category.
+          resolvedCategoryId = createdId;
+          updateCategoryId(createdId);
+          updateNewCategoryName('');
+        }
+      }
+
       await onSubmit({
         title: cleanTitle,
         description: description.trim(),
         priority,
         dueDate: dueDate || null,
+        categoryId: resolvedCategoryId,
       });
       onClose();
     } catch (err) {
       if (err instanceof ApiError && err.fieldErrors && Object.keys(err.fieldErrors).length > 0) {
         setFieldErrors(err.fieldErrors);
-        setError(err.message || 'يرجى تصحيح الأخطاء الموضحة أدناه.');
+        setError(toArabicErrorMessage(err, 'يرجى تصحيح الأخطاء الموضحة أدناه.'));
       } else {
-        setError(err instanceof Error ? err.message : 'تعذّر حفظ المهمة.');
+        setError(toArabicErrorMessage(err, 'تعذّر حفظ المهمة. يرجى المحاولة مرة أخرى.'));
       }
     } finally {
+      submittingRef.current = false;
       setSaving(false);
     }
   };
@@ -210,6 +306,25 @@ export function TaskEditor({ task, open, onClose, onSubmit }: TaskEditorProps) {
             </div>
             {fieldErrors.dueDate && <span className="field-error">{fieldErrors.dueDate}</span>}
           </label>
+
+          <div className="form-field select-field">
+            <span>التصنيف (اختياري)</span>
+            <CategorySelect
+              value={categoryId}
+              onChange={(nextCategoryId) => {
+                updateCategoryId(nextCategoryId);
+                if (error) setError('');
+              }}
+              pendingCategoryName={newCategoryName}
+              onPendingCategoryNameChange={(nextName) => {
+                updateNewCategoryName(nextName);
+                if (error) setError('');
+              }}
+              categories={categories}
+              onCreateCategory={onCreateCategory}
+              disabled={saving}
+            />
+          </div>
 
           {error && <p className="form-error" role="alert">{error}</p>}
 

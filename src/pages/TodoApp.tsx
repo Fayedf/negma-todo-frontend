@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CircleAlert, Plus, RotateCcw } from 'lucide-react';
 import { useAuth } from '../auth/useAuth';
+import { CategoryDialog } from '../components/CategoryDialog';
 import { DeleteDialog } from '../components/DeleteDialog';
 import { EmptyState } from '../components/EmptyState';
 import { Sidebar } from '../components/Sidebar';
@@ -9,11 +10,18 @@ import { TaskEditor } from '../components/TaskEditor';
 import { TaskSkeleton } from '../components/TaskSkeleton';
 import { TaskToolbar } from '../components/TaskToolbar';
 import { Toast, type ToastData } from '../components/Toast';
+import { useCategories } from '../hooks/useCategories';
 import { useTasks } from '../hooks/useTasks';
+import type { Category } from '../types/category';
 import type { Task, TaskFilters, TaskInput } from '../types/task';
 import { fullArabicDate } from '../utils/date';
 
-const defaultFilters: TaskFilters = { status: 'ALL', priority: 'ALL', search: '' };
+const defaultFilters: TaskFilters = {
+  status: 'ALL',
+  priority: 'ALL',
+  category: 'ALL',
+  search: '',
+};
 
 function greeting() {
   const hour = new Date().getHours();
@@ -24,10 +32,13 @@ function greeting() {
 
 export function TodoApp() {
   const { logout } = useAuth();
+  const { categories, createCategory, updateCategory } = useCategories();
   const [filters, setFilters] = useState<TaskFilters>(defaultFilters);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [taskToDelete, setTaskToDelete] = useState<Task | null>(null);
+  const [categoryDialogOpen, setCategoryDialogOpen] = useState(false);
+  const [categoryToEdit, setCategoryToEdit] = useState<Category | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState<ToastData | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -52,7 +63,7 @@ export function TodoApp() {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (editorOpen || taskToDelete) return;
+      if (editorOpen || taskToDelete || categoryDialogOpen) return;
 
       const target = event.target as HTMLElement | null;
       const isInput =
@@ -82,10 +93,40 @@ export function TodoApp() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [editorOpen, taskToDelete]);
+  }, [categoryDialogOpen, editorOpen, taskToDelete]);
+
+  const categoryCounts = useMemo(() => {
+    const byCategory: Record<string, number> = {};
+    let uncategorized = 0;
+    for (const task of tasks) {
+      if (task.categoryId) {
+        byCategory[task.categoryId] = (byCategory[task.categoryId] || 0) + 1;
+      } else {
+        uncategorized++;
+      }
+    }
+    return {
+      all: tasks.length,
+      uncategorized,
+      byCategory,
+    };
+  }, [tasks]);
+
+  const categoryMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const cat of categories) {
+      const name = cat.categoryName || cat.name || cat.CategoryName || 'تصنيف';
+      map.set(cat.id, name);
+    }
+    return map;
+  }, [categories]);
 
   const hasFilters = useMemo(
-    () => filters.status !== 'ALL' || filters.priority !== 'ALL' || Boolean(filters.search),
+    () =>
+      filters.status !== 'ALL' ||
+      filters.priority !== 'ALL' ||
+      filters.category !== 'ALL' ||
+      Boolean(filters.search),
     [filters],
   );
 
@@ -97,6 +138,26 @@ export function TodoApp() {
   const openEditTask = (task: Task) => {
     setEditingTask(task);
     setEditorOpen(true);
+  };
+
+  const openAddCategory = () => {
+    setCategoryToEdit(null);
+    setCategoryDialogOpen(true);
+  };
+
+  const openEditCategory = (category: Category) => {
+    setCategoryToEdit(category);
+    setCategoryDialogOpen(true);
+  };
+
+  const handleSaveCategory = async (name: string) => {
+    if (categoryToEdit) {
+      await updateCategory(categoryToEdit.id, name);
+      setToast({ type: 'success', message: 'تم تعديل اسم التصنيف.' });
+    } else {
+      await createCategory(name);
+      setToast({ type: 'success', message: 'أُضيف التصنيف الجديد.' });
+    }
   };
 
   const saveTask = async (input: TaskInput) => {
@@ -140,6 +201,12 @@ export function TodoApp() {
       <Sidebar
         status={filters.status}
         onStatusChange={(status) => setFilters((current) => ({ ...current, status }))}
+        categoryFilter={filters.category}
+        onCategoryFilterChange={(category) => setFilters((current) => ({ ...current, category }))}
+        categories={categories}
+        categoryCounts={categoryCounts}
+        onOpenAddCategory={openAddCategory}
+        onOpenEditCategory={openEditCategory}
         stats={stats}
         hasError={Boolean(error)}
         onLogout={logout}
@@ -189,6 +256,15 @@ export function TodoApp() {
                 <TaskCard
                   key={task.id}
                   task={task}
+                  categoryName={
+                    task.categoryId
+                      ? categoryMap.get(task.categoryId) ||
+                        task.categoryName ||
+                        task.category?.categoryName ||
+                        (task.category as any)?.name ||
+                        (task.category as any)?.CategoryName
+                      : null
+                  }
                   onToggle={(selectedTask) => void handleToggle(selectedTask)}
                   onEdit={openEditTask}
                   onDelete={setTaskToDelete}
@@ -198,6 +274,7 @@ export function TodoApp() {
           ) : (
             <EmptyState
               filtered={hasFilters || tasks.length > 0}
+              isCategoryFilter={filters.category !== 'ALL'}
               onAdd={openNewTask}
               onReset={() => setFilters(defaultFilters)}
             />
@@ -209,15 +286,23 @@ export function TodoApp() {
 
       <TaskEditor
         task={editingTask}
+        categories={categories}
         open={editorOpen}
         onClose={() => setEditorOpen(false)}
         onSubmit={saveTask}
+        onCreateCategory={createCategory}
       />
       <DeleteDialog
         task={taskToDelete}
         deleting={deleting}
         onCancel={() => setTaskToDelete(null)}
         onConfirm={() => void confirmDelete()}
+      />
+      <CategoryDialog
+        open={categoryDialogOpen}
+        category={categoryToEdit}
+        onClose={() => setCategoryDialogOpen(false)}
+        onSubmit={handleSaveCategory}
       />
       <Toast toast={toast} onClose={() => setToast(null)} />
     </div>

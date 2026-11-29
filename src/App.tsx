@@ -1,5 +1,6 @@
 import { AuthProvider } from './auth/AuthProvider';
 import { ProtectedRoute, PublicOnlyRoute } from './auth/ProtectedRoute';
+import { useAuth } from './auth/useAuth';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { TodoApp } from './pages/TodoApp';
@@ -7,6 +8,7 @@ import { Router, useRouter } from './router/Router';
 
 function AppRoutes() {
   const { path } = useRouter();
+  const { token } = useAuth();
 
   if (path === '/login') {
     return (
@@ -26,7 +28,7 @@ function AppRoutes() {
 
   return (
     <ProtectedRoute>
-      <TodoApp />
+      <TodoApp key={token ?? 'unauthenticated'} />
     </ProtectedRoute>
   );
 }

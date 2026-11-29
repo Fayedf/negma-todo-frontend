@@ -1,3 +1,5 @@
+import { tokenStorage } from '../auth/tokenStorage';
+
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api/v1').replace(/\/$/, '');
 
 export class ApiError extends Error {
@@ -13,14 +15,29 @@ export class ApiError extends Error {
 }
 
 export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-      ...options.headers,
-    },
-  });
+  let response: Response;
+  const token = tokenStorage.get();
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string>),
+  };
+
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...options,
+      headers,
+    });
+  } catch {
+    throw new ApiError(
+      'تعذّر الاتصال بالخادم. يرجى التأكد من تشغيل خادم Spring Boot وإعدادات CORS.',
+      0,
+    );
+  }
 
   if (!response.ok) {
     let body: { message?: string; fieldErrors?: Record<string, string> } = {};
@@ -30,7 +47,27 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
       // Keep the fallback message when the server returns no JSON body.
     }
 
-    throw new ApiError(body.message || 'تعذّر إتمام الطلب. حاول مرة أخرى.', response.status, body.fieldErrors);
+    const isAuthEndpoint = path.startsWith('/auth/');
+
+    if (response.status === 401 && !isAuthEndpoint) {
+      tokenStorage.remove();
+      window.dispatchEvent(new CustomEvent('auth:unauthorized'));
+    }
+
+    const fallbackMessage =
+      response.status === 401
+        ? isAuthEndpoint
+          ? 'بيانات الاعتماد غير صحيحة. يرجى التحقق من البريد وكلمة المرور.'
+          : 'انتهت صلاحية الجلسة. يرجى تسجيل الدخول مجددًا.'
+        : response.status === 404
+          ? 'المهمة غير موجودة أو تم حذفها.'
+          : response.status === 409
+            ? 'البريد الإلكتروني مسجل بالفعل.'
+            : response.status >= 500
+              ? 'حدث خطأ في الخادم أثناء معالجة الطلب.'
+              : 'تعذّر إتمام الطلب. حاول مرة أخرى.';
+
+    throw new ApiError(body.message || fallbackMessage, response.status, body.fieldErrors);
   }
 
   if (response.status === 204) {

@@ -7,6 +7,7 @@ interface TaskToolbarProps {
   priority: TaskPriorityFilter;
   onPriorityChange: (value: TaskPriorityFilter) => void;
   resultCount: number;
+  searchInputRef?: React.Ref<HTMLInputElement>;
 }
 
 const priorityItems: { value: TaskPriorityFilter; label: string }[] = [
@@ -22,16 +23,18 @@ export function TaskToolbar({
   priority,
   onPriorityChange,
   resultCount,
+  searchInputRef,
 }: TaskToolbarProps) {
   return (
     <div className="toolbar">
       <label className="search-box">
         <Search size={20} aria-hidden="true" />
         <input
+          ref={searchInputRef}
           type="search"
           value={search}
           onChange={(event) => onSearchChange(event.target.value)}
-          placeholder="ابحث في مهامك..."
+          placeholder="ابحث في مهامك... (اضغط / للبحث)"
           aria-label="البحث في المهام"
         />
         {search && (

@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CalendarDays, X } from 'lucide-react';
+import { ApiError } from '../services/httpClient';
 import type { Task, TaskInput, TaskPriority } from '../types/task';
 
 interface TaskEditorProps {
@@ -22,6 +23,8 @@ export function TaskEditor({ task, open, onClose, onSubmit }: TaskEditorProps) {
   const [dueDate, setDueDate] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const dialogRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -30,12 +33,32 @@ export function TaskEditor({ task, open, onClose, onSubmit }: TaskEditorProps) {
     setPriority(task?.priority || 'MEDIUM');
     setDueDate(task?.dueDate || '');
     setError('');
+    setFieldErrors({});
   }, [open, task]);
 
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !saving) onClose();
+      if (event.key === 'Escape' && !saving) {
+        onClose();
+        return;
+      }
+      if (event.key === 'Tab' && dialogRef.current) {
+        const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        );
+        if (focusable.length > 0) {
+          const first = focusable[0];
+          const last = focusable[focusable.length - 1];
+          if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+          }
+        }
+      }
     };
     document.addEventListener('keydown', onKeyDown);
     const previousOverflow = document.body.style.overflow;
@@ -50,23 +73,31 @@ export function TaskEditor({ task, open, onClose, onSubmit }: TaskEditorProps) {
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!title.trim()) {
+    const cleanTitle = title.trim();
+    if (!cleanTitle) {
       setError('اكتب عنوانًا واضحًا للمهمة.');
+      setFieldErrors({ title: 'عنوان المهمة مطلوب ولا يمكن أن يكون فارغًا.' });
       return;
     }
 
     setSaving(true);
     setError('');
+    setFieldErrors({});
     try {
       await onSubmit({
-        title: title.trim(),
+        title: cleanTitle,
         description: description.trim(),
         priority,
         dueDate: dueDate || null,
       });
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'تعذّر حفظ المهمة.');
+      if (err instanceof ApiError && err.fieldErrors && Object.keys(err.fieldErrors).length > 0) {
+        setFieldErrors(err.fieldErrors);
+        setError(err.message || 'يرجى تصحيح الأخطاء الموضحة أدناه.');
+      } else {
+        setError(err instanceof Error ? err.message : 'تعذّر حفظ المهمة.');
+      }
     } finally {
       setSaving(false);
     }
@@ -75,6 +106,7 @@ export function TaskEditor({ task, open, onClose, onSubmit }: TaskEditorProps) {
   return (
     <div className="dialog-backdrop" onMouseDown={() => !saving && onClose()}>
       <section
+        ref={dialogRef}
         className="task-editor"
         role="dialog"
         aria-modal="true"
@@ -92,31 +124,43 @@ export function TaskEditor({ task, open, onClose, onSubmit }: TaskEditorProps) {
         </div>
 
         <form onSubmit={handleSubmit}>
-          <label className="form-field">
+          <label className={`form-field ${fieldErrors.title ? 'has-error' : ''}`}>
             <span>عنوان المهمة <b>*</b></span>
             <input
               autoFocus
               type="text"
               value={title}
-              onChange={(event) => setTitle(event.target.value)}
+              onChange={(event) => {
+                setTitle(event.target.value);
+                if (fieldErrors.title) {
+                  setFieldErrors((prev) => ({ ...prev, title: '' }));
+                }
+              }}
               maxLength={120}
               placeholder="مثال: مراجعة تقرير المشروع"
               disabled={saving}
             />
             <small>{title.length}/120</small>
+            {fieldErrors.title && <span className="field-error">{fieldErrors.title}</span>}
           </label>
 
-          <label className="form-field">
+          <label className={`form-field ${fieldErrors.description ? 'has-error' : ''}`}>
             <span>وصف مختصر</span>
             <textarea
               value={description}
-              onChange={(event) => setDescription(event.target.value)}
+              onChange={(event) => {
+                setDescription(event.target.value);
+                if (fieldErrors.description) {
+                  setFieldErrors((prev) => ({ ...prev, description: '' }));
+                }
+              }}
               maxLength={500}
               rows={4}
               placeholder="أضف أي تفاصيل تساعدك على البدء..."
               disabled={saving}
             />
             <small>{description.length}/500</small>
+            {fieldErrors.description && <span className="field-error">{fieldErrors.description}</span>}
           </label>
 
           <fieldset className="priority-options">
@@ -129,7 +173,12 @@ export function TaskEditor({ task, open, onClose, onSubmit }: TaskEditorProps) {
                     name="priority"
                     value={option.value}
                     checked={priority === option.value}
-                    onChange={() => setPriority(option.value)}
+                    onChange={() => {
+                      setPriority(option.value);
+                      if (fieldErrors.priority) {
+                        setFieldErrors((prev) => ({ ...prev, priority: '' }));
+                      }
+                    }}
                     disabled={saving}
                   />
                   <i className={option.value.toLowerCase()} />
@@ -140,19 +189,26 @@ export function TaskEditor({ task, open, onClose, onSubmit }: TaskEditorProps) {
                 </label>
               ))}
             </div>
+            {fieldErrors.priority && <span className="field-error">{fieldErrors.priority}</span>}
           </fieldset>
 
-          <label className="form-field date-field">
+          <label className={`form-field date-field ${fieldErrors.dueDate ? 'has-error' : ''}`}>
             <span>موعد الإنجاز</span>
             <div>
               <CalendarDays size={19} />
               <input
                 type="date"
                 value={dueDate}
-                onChange={(event) => setDueDate(event.target.value)}
+                onChange={(event) => {
+                  setDueDate(event.target.value);
+                  if (fieldErrors.dueDate) {
+                    setFieldErrors((prev) => ({ ...prev, dueDate: '' }));
+                  }
+                }}
                 disabled={saving}
               />
             </div>
+            {fieldErrors.dueDate && <span className="field-error">{fieldErrors.dueDate}</span>}
           </label>
 
           {error && <p className="form-error" role="alert">{error}</p>}
